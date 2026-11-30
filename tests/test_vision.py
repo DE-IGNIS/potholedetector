@@ -28,10 +28,13 @@ class ImageUtilsTests(unittest.TestCase):
         return buf.tobytes()
 
     def test_decode_valid_and_invalid(self):
-        img = decode_image(self._make_png_bytes(100, 80))
+        png_bytes = self._make_png_bytes(100, 80)
+        img = decode_image(png_bytes)
         self.assertEqual(img.shape, (80, 100, 3))
         with self.assertRaises(InvalidImageError):
             decode_image(b"not an image")
+        with self.assertRaises(InvalidImageError):
+            decode_image(png_bytes, max_pixels=5_000)
 
     def test_letterbox_and_resize(self):
         img = np.zeros((300, 600, 3), dtype=np.uint8)

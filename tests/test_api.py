@@ -94,17 +94,82 @@ class ApiIntegrationTests(unittest.TestCase):
             self.assertTrue(dup["duplicate"])
             self.assertEqual(dup["ticket_id"], tid)
 
-    def test_settings_from_env_overrides_model_path(self):
-        prev = os.environ.get("POTHOLE_MODEL_PATH")
+    def test_settings_from_env_overrides_model_path_and_cors(self):
+        prev_model = os.environ.get("POTHOLE_MODEL_PATH")
+        prev_cors = os.environ.get("POTHOLE_CORS_ORIGINS")
         try:
             os.environ["POTHOLE_MODEL_PATH"] = "/custom/models/pothole_v2.onnx"
+            os.environ["POTHOLE_CORS_ORIGINS"] = "https://site.example, http://localhost:3000"
             cfg = Settings.from_env()
             self.assertEqual(cfg.model_path, "/custom/models/pothole_v2.onnx")
+            self.assertEqual(cfg.cors_origins, ("https://site.example", "http://localhost:3000"))
         finally:
-            if prev is None:
+            if prev_model is None:
                 os.environ.pop("POTHOLE_MODEL_PATH", None)
             else:
-                os.environ["POTHOLE_MODEL_PATH"] = prev
+                os.environ["POTHOLE_MODEL_PATH"] = prev_model
+            if prev_cors is None:
+                os.environ.pop("POTHOLE_CORS_ORIGINS", None)
+            else:
+                os.environ["POTHOLE_CORS_ORIGINS"] = prev_cors
+
+    def test_lifespan_closes_db_and_creates_created_at_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(
+                db_path=os.path.join(tmp, "tickets.db"),
+                evidence_dir=os.path.join(tmp, "evidence"),
+                outbox_dir=os.path.join(tmp, "outbox"),
+            )
+            app = create_app(
+                settings=settings,
+                detector=_StubDetector([]),
+                geocoder=lambda *_a, **_kw: None,
+            )
+            with TestClient(app) as client:
+                self.assertEqual(client.get("/health").status_code, 200)
+                idx = app.state.repo._conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_tickets_created_at'"
+                ).fetchone()
+                self.assertIsNotNone(idx)
+            self.assertTrue(app.state.repo._closed)
+
+    def test_rate_limit_returns_429_for_predict_and_ticket(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(
+                db_path=os.path.join(tmp, "tickets.db"),
+                evidence_dir=os.path.join(tmp, "evidence"),
+                outbox_dir=os.path.join(tmp, "outbox"),
+                predict_rate_limit=1,
+                ticket_rate_limit=1,
+            )
+            app = create_app(
+                settings=settings,
+                detector=_StubDetector([{"box": [0.0, 0.0, 10.0, 10.0], "conf": 0.9}]),
+                geocoder=lambda *_a, **_kw: {"place": "Indore", "address": "AB Road"},
+            )
+            with TestClient(app) as client:
+                ok_pred = client.post(
+                    "/predict",
+                    files={"file": ("road.jpg", _make_jpeg_bytes(), "image/jpeg")},
+                )
+                self.assertEqual(ok_pred.status_code, 200)
+                limited_pred = client.post(
+                    "/predict",
+                    files={"file": ("road.jpg", _make_jpeg_bytes(), "image/jpeg")},
+                )
+                self.assertEqual(limited_pred.status_code, 429)
+
+                det_id = ok_pred.json()["detection_id"]
+                ok_ticket = client.post(
+                    "/ticket",
+                    json={"detection_id": det_id, "lat": 22.7196, "lon": 75.8577},
+                )
+                self.assertEqual(ok_ticket.status_code, 200)
+                limited_ticket = client.post(
+                    "/ticket",
+                    json={"detection_id": det_id, "lat": 22.7196, "lon": 75.8577},
+                )
+                self.assertEqual(limited_ticket.status_code, 429)
 
     def test_predict_and_ticket_logs_key_events(self):
         with tempfile.TemporaryDirectory() as tmp:
