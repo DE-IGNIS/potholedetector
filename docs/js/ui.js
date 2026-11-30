@@ -30,6 +30,7 @@ export function showFilePreview(fileName, previewUrl) {
 
 export function clearFilePreview() {
   $("file").value = "";
+  $("preview").removeAttribute("src");
   $("drop-empty").hidden = false;
   $("drop-preview").hidden = true;
   $("actions").hidden = true;

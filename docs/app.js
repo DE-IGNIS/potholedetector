@@ -61,6 +61,10 @@ function chooseFile(selected) {
 
 function clearFile() {
   file = null;
+  if (previewUrl) {
+    URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
+  }
   clearFilePreview();
   setStatus("");
   resetResults();
