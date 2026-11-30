@@ -34,15 +34,22 @@ The project is designed as a learning/demo application. It does not send real re
 
 ## Project Structure
 
-- server.py — FastAPI backend and detection logic
-- run.py — starts the local model server and optional Cloudflare tunnel
-- docs/ — frontend UI (HTML, CSS, JavaScript)
-- best.onnx — trained detection model
-- municipalities.json — municipality lookup data
-- tickets.db — local SQLite ticket database
-- evidence/ — saved evidence photos
-- outbox/ — generated ticket letters
-- requirements.txt — Python dependencies
+- `server.py` — ASGI entrypoint exposing `app` for Uvicorn
+- `run.py` — starts the local model server and optional Cloudflare tunnel
+- `backend/` — modular FastAPI backend:
+  - `config.py`, `exceptions.py`, `app.py` — settings, error types, and app factory
+  - `api/` — request schemas (`schemas.py`) and HTTP routes (`routes.py`)
+  - `vision/` — image preprocessing/EXIF (`image.py`) and ONNX detection (`detector.py`)
+  - `services/` — caching (`cache.py`), rate limiting (`rate_limiter.py`), and geocoding (`geocoding.py`)
+  - `storage/` — SQLite repository (`database.py`) and evidence/outbox writers (`files.py`)
+- `docs/` — frontend UI (`index.html`, `style.css`, `app.js`, and `js/` ES modules)
+- `tests/` — unit and API integration tests
+- `best.onnx` — trained detection model
+- `municipalities.json` — municipality lookup data
+- `tickets.db` — local SQLite ticket database
+- `evidence/` — saved evidence photos
+- `outbox/` — generated ticket letters
+- `requirements.txt` — Python dependencies
 
 ## Getting Started
 
@@ -83,6 +90,19 @@ This starts the backend and prints a local URL. If Cloudflared is installed, it 
 - Nothing is emailed to a real municipality.
 - Files in evidence/ and outbox/ are generated locally for demonstration purposes.
 - The app is intended for local testing and educational use.
+
+## Replacing the Trained Model
+
+To upgrade the detector with a newly trained model (single-class YOLO ONNX `detect` export):
+
+- **Option A (in-place):** replace `best.onnx` with your new ONNX file and restart the server.
+- **Option B (versioned path):** keep older models and point `POTHOLE_MODEL_PATH` to the new file before starting:
+
+```bash
+POTHOLE_MODEL_PATH=models/best_v2.onnx python run.py
+```
+
+The backend automatically reads fixed square input dimensions (e.g. `640`, `960`) from the ONNX model input tensor and logs the loaded model metadata at startup (`POTHOLE_LOG_LEVEL=INFO` by default).
 
 ## License
 
