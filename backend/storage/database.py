@@ -12,6 +12,7 @@ class TicketRepository:
     def __init__(self, db_path: str):
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._lock = threading.Lock()
+        self._closed = False
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -31,11 +32,17 @@ class TicketRepository:
                     status TEXT
                 )"""
             )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_tickets_created_at ON tickets(created_at)"
+            )
             self._conn.commit()
 
     def close(self) -> None:
+        """Close the SQLite connection idempotently."""
         with self._lock:
-            self._conn.close()
+            if not self._closed:
+                self._conn.close()
+                self._closed = True
 
     @staticmethod
     def row_to_ticket(row: tuple, duplicate: bool = False) -> dict:
@@ -61,7 +68,9 @@ class TicketRepository:
         dedupe_meters: float,
     ) -> tuple | None:
         """Return an existing ticket row within the given time and distance window."""
-        since = (datetime.now(timezone.utc) - timedelta(hours=dedupe_hours)).isoformat()
+        since = (datetime.now(timezone.utc) - timedelta(hours=dedupe_hours)).isoformat(
+            timespec="seconds"
+        )
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM tickets WHERE created_at >= ?", (since,)

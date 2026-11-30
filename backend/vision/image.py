@@ -7,12 +7,31 @@ from PIL import Image
 
 from backend.exceptions import InvalidImageError
 
+DEFAULT_MAX_PIXELS = 50_000_000
 
-def decode_image(data: bytes) -> np.ndarray:
-    """Decode raw image bytes into a BGR OpenCV array."""
+
+def _check_image_dimensions(data: bytes, max_pixels: int) -> None:
+    """Inspect image header dimensions without decoding full pixel buffers."""
+    try:
+        with Image.open(BytesIO(data)) as pil_img:
+            width, height = pil_img.size
+    except Image.DecompressionBombError as exc:
+        raise InvalidImageError("Image resolution is too large.") from exc
+    except Exception:
+        return
+
+    if width * height > max_pixels:
+        raise InvalidImageError("Image resolution is too large.")
+
+
+def decode_image(data: bytes, max_pixels: int = DEFAULT_MAX_PIXELS) -> np.ndarray:
+    """Decode raw image bytes into a BGR OpenCV array with dimension guard."""
+    _check_image_dimensions(data, max_pixels)
     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         raise InvalidImageError("Could not read that image.")
+    if img.shape[0] * img.shape[1] > max_pixels:
+        raise InvalidImageError("Image resolution is too large.")
     return img
 
 

@@ -1,4 +1,4 @@
-"""In-memory sliding-window rate limiter."""
+"""In-memory sliding-window rate limiter with bounded key storage."""
 from collections import defaultdict, deque
 import logging
 import threading
@@ -20,18 +20,37 @@ def get_client_ip(request: Request) -> str:
 
 
 class RateLimiter:
-    """Per-IP, per-bucket sliding window rate limiter."""
+    """Per-IP, per-bucket sliding window rate limiter with stale-key eviction."""
 
-    def __init__(self, window_seconds: int = 60):
+    def __init__(self, window_seconds: int = 60, max_keys: int = 10_000):
         self._window_seconds = window_seconds
+        self._max_keys = max(1, max_keys)
         self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+        self._last_sweep = time.time()
         self._lock = threading.Lock()
+
+    def _prune_stale_keys(self, now: float) -> None:
+        cutoff = now - self._window_seconds
+        stale = [k for k, q in self._hits.items() if not q or q[-1] <= cutoff]
+        for key in stale:
+            del self._hits[key]
+        self._last_sweep = now
 
     def check(self, client_ip: str, bucket: str, per_window: int) -> None:
         """Record a hit or raise RateLimitExceededError if quota is exceeded."""
         now = time.time()
         key = (client_ip, bucket)
         with self._lock:
+            if (
+                now - self._last_sweep >= self._window_seconds
+                or len(self._hits) >= self._max_keys
+            ):
+                self._prune_stale_keys(now)
+
+            if key not in self._hits and len(self._hits) >= self._max_keys:
+                oldest_key = min(self._hits, key=lambda k: self._hits[k][-1])
+                del self._hits[oldest_key]
+
             queue = self._hits[key]
             while queue and now - queue[0] > self._window_seconds:
                 queue.popleft()

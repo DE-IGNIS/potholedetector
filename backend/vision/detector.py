@@ -1,6 +1,7 @@
 """ONNX Runtime pothole detection model wrapper."""
 import logging
 import os
+import threading
 
 import cv2
 import numpy as np
@@ -15,12 +16,19 @@ logger = logging.getLogger(__name__)
 class PotholeDetector:
     """Runs YOLO-style ONNX pothole inference and NMS post-processing."""
 
-    def __init__(self, model_path: str, img_size: int = 640, nms_iou: float = 0.45):
+    def __init__(
+        self,
+        model_path: str,
+        img_size: int = 640,
+        nms_iou: float = 0.45,
+        max_concurrent: int = 2,
+    ):
         if not os.path.isfile(model_path):
             raise FileNotFoundError(f"ONNX model not found at: {model_path}")
 
         self.model_path = model_path
         self.nms_iou = nms_iou
+        self._infer_semaphore = threading.BoundedSemaphore(max(1, max_concurrent))
         self.session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
 
         input_meta = self.session.get_inputs()[0]
@@ -99,5 +107,6 @@ class PotholeDetector:
     def detect(self, img: np.ndarray, conf: float) -> list[dict]:
         """Run pothole detection on a BGR image and return filtered bounding boxes."""
         blob, ratio, left, top = self._preprocess(img)
-        raw_output = self.session.run(None, {self.input_name: blob})[0][0]
+        with self._infer_semaphore:
+            raw_output = self.session.run(None, {self.input_name: blob})[0][0]
         return self._postprocess(raw_output, img.shape[:2], ratio, left, top, conf)

@@ -56,7 +56,7 @@ def create_router(
         if len(data) > settings.max_upload_bytes:
             raise PayloadTooLargeError("Image is larger than 10 MB.")
 
-        img = decode_image(data)
+        img = decode_image(data, max_pixels=settings.max_image_pixels)
         clamped_conf = min(max(conf, settings.conf_min), settings.conf_max)
 
         detections = detector.detect(img, clamped_conf)

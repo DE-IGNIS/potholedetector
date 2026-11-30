@@ -1,4 +1,5 @@
 """FastAPI application factory and dependency wiring."""
+from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI, Request
@@ -31,18 +32,28 @@ def create_app(
         ttl_seconds=cfg.cache_ttl_seconds,
         max_entries=cfg.cache_max_entries,
     )
-    rate_limiter = RateLimiter(window_seconds=cfg.rate_window_seconds)
+    rate_limiter = RateLimiter(
+        window_seconds=cfg.rate_window_seconds,
+        max_keys=cfg.rate_max_keys,
+    )
     repo = TicketRepository(cfg.db_path)
     model = detector or PotholeDetector(
         model_path=cfg.model_path,
         img_size=cfg.img_size,
         nms_iou=cfg.nms_iou,
+        max_concurrent=cfg.max_concurrent_inferences,
     )
 
-    app = FastAPI(title="Pothole Detector")
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        repo.close()
+        logger.info("Closed SQLite ticket repository")
+
+    app = FastAPI(title="Pothole Detector", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=list(cfg.cors_origins),
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
     )
@@ -61,9 +72,10 @@ def create_app(
     app.state.settings = cfg
 
     logger.info(
-        "Backend initialized (db=%s, evidence=%s, outbox=%s)",
+        "Backend initialized (db=%s, evidence=%s, outbox=%s, cors=%s)",
         cfg.db_path,
         cfg.evidence_dir,
         cfg.outbox_dir,
+        cfg.cors_origins,
     )
     return app
