@@ -65,6 +65,8 @@ The project is designed as a learning/demo application. It does not send real re
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+
+venv/bin/python -m unittest discover -s tests -v
 ```
 
 ### Start the app
