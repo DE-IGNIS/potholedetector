@@ -12,7 +12,8 @@ class FrontendIntegrityTests(unittest.TestCase):
         with open(os.path.join(DOCS_DIR, "index.html"), encoding="utf-8") as f:
             html = f.read()
         self.assertIn('<script type="module" src="app.js"></script>', html)
-        self.assertIn('rel="icon"', html)
+        self.assertIn('<link rel="icon" type="image/svg+xml" href="favicon.svg">', html)
+        self.assertTrue(os.path.isfile(os.path.join(DOCS_DIR, "favicon.svg")))
         self.assertIn('name="pothole-api"', html)
         self.assertIn('name="pothole-api-origins"', html)
 
