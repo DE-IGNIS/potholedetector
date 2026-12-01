@@ -1,111 +1,93 @@
 # Pothole Detector
 
-A lightweight web app that lets you upload a road photo, detect potholes using an ONNX model, and file a simulated municipal ticket for the reported location.
-
-## Overview
-
-This project combines a Python FastAPI backend with a simple browser-based frontend. A user uploads an image, the server runs object detection on the road surface, and the app can either use the photo's GPS metadata or the user's current/manual location to generate a ticket record.
-
-The project is designed as a learning/demo application. It does not send real reports to government agencies. Ticket data is stored locally and exported as simulated letters in the project folders.
+A lightweight web application that lets users upload a road photo, detect potholes using an ONNX object detection model, resolve the road location, and file a simulated municipal repair ticket stored locally. Nothing is sent to a real municipality.
 
 ## Features
 
-- Upload a road image from the browser
-- Detect potholes with a trained ONNX model
-- Draw bounding boxes around detected potholes
-- Read GPS location from image EXIF metadata
-- Reverse-geocode coordinates to a nearby place and address
-- Match a location with a municipality and contact email
-- Save a simulated ticket record in SQLite
-- Create a draft letter in the outbox folder
-- Save evidence images locally for review
+- Upload road photos via drag-and-drop or file picker (up to 10 MB / 50 MP)
+- Detect potholes using a trained single-class ONNX YOLO model (`best.onnx`) with NMS and bounding-box annotation
+- Extract GPS coordinates from photo EXIF metadata, or supply them via browser geolocation or manual entry
+- Reverse-geocode coordinates through OpenStreetMap Nominatim (with rounded-coordinate TTL caching and transient retry)
+- Match places to municipalities using `municipalities.json` and deduplicate nearby reports (within 30 m and 24 hours)
+- Save simulated tickets in SQLite (`tickets.db`), annotated evidence photos in `evidence/`, and draft letters in `outbox/`
+- Protect endpoints with per-IP sliding-window rate limiting and short-lived detection token caching
 
 ## Tech Stack
 
-- Python
-- FastAPI
-- Uvicorn
-- OpenCV
-- ONNX Runtime
-- NumPy
-- Pillow
-- SQLite
-- Static HTML/CSS/JS frontend in the docs folder
+- **Backend:** Python, FastAPI (`0.163.0`), Uvicorn (`0.54.0`), `python-multipart` (`0.0.33`)
+- **Vision & Inference:** ONNX Runtime (`1.32.0`, `CPUExecutionProvider`), OpenCV (`opencv-python-headless==5.0.0.93`), NumPy (`2.5.4`), Pillow (`13.0.0`)
+- **Database & External API:** SQLite (`sqlite3`), OpenStreetMap Nominatim reverse-geocoding API
+- **Frontend:** Static HTML, CSS, and ES-module JavaScript (`docs/`), deployed to GitHub Pages via [deploy-pages.yml](.github/workflows/deploy-pages.yml)
+- **Testing:** Python `unittest` (`httpx==0.28.1` for FastAPI `TestClient`)
 
-## Project Structure
+## Installation & Setup
 
-- `server.py` — ASGI entrypoint exposing `app` for Uvicorn
-- `run.py` — starts the local model server and optional Cloudflare tunnel
-- `backend/` — modular FastAPI backend:
-  - `config.py`, `exceptions.py`, `app.py` — settings, error types, and app factory
-  - `api/` — request schemas (`schemas.py`) and HTTP routes (`routes.py`)
-  - `vision/` — image preprocessing/EXIF (`image.py`) and ONNX detection (`detector.py`)
-  - `services/` — caching (`cache.py`), rate limiting (`rate_limiter.py`), and geocoding (`geocoding.py`)
-  - `storage/` — SQLite repository (`database.py`) and evidence/outbox writers (`files.py`)
-- `docs/` — frontend UI (`index.html`, `style.css`, `app.js`, and `js/` ES modules)
-- `tests/` — unit and API integration tests
-- `best.onnx` — trained detection model
-- `municipalities.json` — municipality lookup data
-- `tickets.db` — local SQLite ticket database
-- `evidence/` — saved evidence photos
-- `outbox/` — generated ticket letters
-- `requirements.txt` — Python dependencies
+1. Clone the repository:
+   ```bash
+   git clone <your-repo-url>
+   cd potholedetector
+   ```
 
-## Getting Started
+2. Create a virtual environment and install dependencies:
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+   *(Use `pip install -r requirements-dev.txt` if you also want to run the API test suite.)*
 
-### Prerequisites
+3. Start the backend server (and optional Cloudflare quick tunnel):
+   ```bash
+   python run.py
+   ```
+   Or run Uvicorn directly:
+   ```bash
+   uvicorn server:app --host 127.0.0.1 --port 8000
+   ```
 
-- Python 3.10+
-- pip
-- Optional: Cloudflared for public tunnel access
+4. Serve the static frontend over HTTP (required for ES modules):
+   ```bash
+   python3 -m http.server 5500 --directory docs
+   ```
+   Then open `http://localhost:5500` in your browser (or open your GitHub Pages URL).
 
-### Install dependencies
+5. Run the test suite:
+   ```bash
+   .venv/bin/python -m unittest discover -s tests -v
+   ```
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+## Requirements
 
-venv/bin/python -m unittest discover -s tests -v
-```
+- **Python:** 3.10+ (tested on CPython 3.12)
+- **Runtime dependencies:** Pinned in `requirements.txt`
+- **Dev/test dependencies:** Pinned in `requirements-dev.txt`
+- **Optional:** `cloudflared` (used by `run.py` when installed to expose a temporary `*.trycloudflare.com` tunnel)
 
-### Start the app
+## Architecture
 
-```bash
-python run.py
-```
+The project separates the FastAPI backend, static frontend, and test suite:
 
-This starts the backend and prints a local URL. If Cloudflared is installed, it may also print a public tunnel link so the app can be opened remotely.
+- `server.py` — ASGI entrypoint exposing `app = create_app()`
+- `run.py` — Local launcher for Uvicorn and optional `cloudflared` tunnel
+- `backend/` — Modular application package:
+  - `config.py`, `exceptions.py`, `app.py` — Environment-aware `Settings`, logging setup, domain errors, lifespan management, and FastAPI app factory
+  - `api/` — Pydantic request schema (`schemas.py`) and `/health`, `/predict`, `/ticket` endpoints (`routes.py`)
+  - `vision/` — Image decoding/pixel-limit checks/EXIF/annotation (`image.py`) and ONNX model inference (`detector.py`)
+  - `services/` — Bounded `RateLimiter` (`rate_limiter.py`), `TTLCache` (`cache.py`), and cached Nominatim/municipality lookup (`geocoding.py`)
+  - `storage/` — Thread-safe SQLite `TicketRepository` (`database.py`) and evidence/outbox file writers (`files.py`)
+- `docs/` — Static frontend (`index.html`, `style.css`, `favicon.svg`, `app.js`, and `js/` modules)
+- `tests/` — Unit, API integration, and frontend integrity tests
 
-## Usage
+### Model Upgrades & Configuration
 
-1. Open the local app URL in your browser.
-2. Upload a road image.
-3. Run pothole detection.
-4. Confirm or provide a location.
-5. File the ticket.
-6. Review the local database, evidence image, and generated letter.
-
-## Important Notes
-
-- Tickets are simulated only.
-- Nothing is emailed to a real municipality.
-- Files in evidence/ and outbox/ are generated locally for demonstration purposes.
-- The app is intended for local testing and educational use.
-
-## Replacing the Trained Model
-
-To upgrade the detector with a newly trained model (single-class YOLO ONNX `detect` export):
-
-- **Option A (in-place):** replace `best.onnx` with your new ONNX file and restart the server.
-- **Option B (versioned path):** keep older models and point `POTHOLE_MODEL_PATH` to the new file before starting:
+To swap in a newly trained single-class YOLO ONNX `detect` model, either replace `best.onnx` directly or set `POTHOLE_MODEL_PATH`:
 
 ```bash
 POTHOLE_MODEL_PATH=models/best_v2.onnx python run.py
 ```
 
-The backend automatically reads fixed square input dimensions (e.g. `640`, `960`) from the ONNX model input tensor and logs the loaded model metadata at startup (`POTHOLE_LOG_LEVEL=INFO` by default).
+`PotholeDetector` automatically detects fixed square input dimensions from the ONNX input tensor and logs loaded model metadata at startup. Optional environment variables include `POTHOLE_CORS_ORIGINS`, `POTHOLE_DB_PATH`, `POTHOLE_EVIDENCE_DIR`, `POTHOLE_OUTBOX_DIR`, `POTHOLE_MUNICIPALITIES_PATH`, `POTHOLE_MAX_CONCURRENT_INFERENCES`, and `POTHOLE_LOG_LEVEL`.
 
 ## License
 
-This project is provided as-is for learning and demonstration purposes. Use it responsibly and only for local or non-production testing.
+No formal license file is included in this repository. The project is provided as-is for learning, demonstration, and non-production testing.
